@@ -1,4 +1,7 @@
-## semantic conflict detector goal models
+## Federated goal fragments
+
+We provide the code used to produce the analyses of our paper: Goal Fragment Sharing for Coordination in Federated Data
+Spaces.
 
 ## Installing the dependencies
 
