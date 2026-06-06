@@ -317,18 +317,26 @@ def both_views(inter, capacity, resources, visible):
             label      : "TP" | "FP" | "FN" | "TN"
         )
 
-    Convention: SEMANTIC conflict is the ground truth; the SURFACE/RESOURCE
-    detector is the predictor.
-    So FP = surface alarms but goals fine; FN = surface silent but a real semantic conflict (a LATENT conflict).
+    Convention: the ORACLE is the single, FIXED ground truth -- a semantic
+    conflict computed by SAT on the FULL goals, INDEPENDENT of disclosure.
+    Two predictors are scored against it:
+      * surface    : demand > capacity (observable, disclosure-independent);
+      * projection : SAT on the goals projected at `visible`.
+    A label is TP/FP/FN/TN of a predictor vs the oracle truth. The truth
+    NEVER changes with disclosure; only the projection predictor degrades.
+    So for a real but undisclosed conflict the projection label moves
+    TP -> FN (a MISS), never to TN: a TN would wrongly claim the conflict
+    is gone.
 
-    The surface detector reads `demand` and `capacity`, which are OBSERVABLE infrastructure facts -- the privacy projection doesn't hide them.
-    So the surface verdict is reported for every resource regardless of `visible`.
-    The semantic verdict, however, only sees the disclosed fragments: under visible="none" all fragments are missing, so it falls back to False.
+    The surface verdict reads `demand`/`capacity`, which the projection
+    never hides, so it is reported for every resource regardless of
+    `visible`. The projection verdict only sees the disclosed fragments:
+    under visible="none" all fragments are gone, so it predicts no conflict.
     """
 
     scope = set(resources) # Only resources present in resources are processed.
 
-    # Group full goals by resource (surface detector sees these as-is).
+    # Group FULL goals by resource (oracle + surface both read these).
     full_seen = {}
     for r, g_a, g_b in inter:
         if r not in scope:
@@ -336,7 +344,7 @@ def both_views(inter, capacity, resources, visible):
         for g in (g_a, g_b):
             full_seen.setdefault(r, {})[(g["org"], g["name"])] = g
 
-    # Group projected fragments by resource (semantic detector sees these).
+    # Group PROJECTED fragments by resource (projection predictor sees these).
     proj_seen = {}
     for r, g_a, g_b in inter:
         if r not in scope:
@@ -347,19 +355,38 @@ def both_views(inter, capacity, resources, visible):
                 continue
             proj_seen.setdefault(r, {})[(g["org"], g["name"])] = view
 
+    def label_of(pred, truth):
+        if   pred and truth:     return "TP"
+        elif pred and not truth: return "FP"
+        elif not pred and truth: return "FN"
+        else:                    return "TN"
+
     per_resource = {}
     # For each resource that has at least one full goal
     for r, full_map in full_seen.items():
-        gs_full = list(full_map.values()) # List of full goals on this resource.
-        gs_proj = list(proj_seen.get(r, {}).values()) # List of projected goals (could be empty if all goals were hidden).
-        op  = resource_conflict(gs_full, capacity[r]) # Demand is observable
-        sem = is_conflict(gs_proj) if gs_proj else False # SAT on fragments only
-        if   op and sem:        label = "TP" # Surface says conflict (True) and semantic says conflict (True).
-        elif op and not sem:    label = "FP" # Surface says conflict, but semantic says no conflict --> surface alarm is false.
-        elif not op and sem:    label = "FN" # Surface says no conflict, but semantic says conflict --> latent conflict missed.
-        else:                   label = "TN" # Both agree no conflict.
-        # Build result dictionary
-        per_resource[r] = dict(goals=gs_full, resource=op, semantic=sem, label=label)
+        gs_full = list(full_map.values())              # full goals on this resource
+        gs_proj = list(proj_seen.get(r, {}).values())  # disclosed fragments (may be empty)
+
+        # GROUND TRUTH: oracle = SAT on the FULL goals (disclosure-independent).
+        truth = is_conflict(gs_full)
+
+        # PREDICTOR 1 -- surface: demand vs capacity, on the full (observable) goals.
+        surf_pred = resource_conflict(gs_full, capacity[r])
+
+        # PREDICTOR 2 -- projection: SAT on the disclosed fragments only.
+        proj_pred = is_conflict(gs_proj) if gs_proj else False
+
+        per_resource[r] = dict(
+            goals=gs_full,
+            truth=truth,
+            surface_pred=surf_pred,
+            proj_pred=proj_pred,
+            surface_label=label_of(surf_pred, truth),  # surface vs oracle
+            label=label_of(proj_pred, truth),          # projection vs oracle (default)
+            # legacy keys kept so older print code keeps working:
+            resource=surf_pred,
+            semantic=proj_pred,
+        )
     return per_resource
 
 
@@ -498,23 +525,30 @@ def port(env, orgs, pool, visible="full"):
         for r in sorted(view):
             v = view[r]
             who = ", ".join(f"{g['org']}.{g['name']}" for g in v["goals"])
-            print(f"  resource '{r}': RESOURCE={v['resource']}  SEMANTIC={v['semantic']}"
-                  f"  -> {v['label']}  ({who})")
-            if v["label"] == "TP":
-                print(f"      surface says:  {explain_resource(v['goals'], CAPACITY[r])}")
-                print(f"      semantic says: {explain_semantic(v['goals'])}")
-                print(f"      note: {LABEL_NOTES['TP']}")
-            elif v["label"] == "FP":
-                # Surface false alarm: only the operational reason exists
-                print(f"      surface says:  {explain_resource(v['goals'], CAPACITY[r])}")
-                print(f"      semantic says: requirements ARE satisfiable (no semantic conflict)")
-                print(f"      note: {LABEL_NOTES['FP']}")
-            elif v["label"] == "FN":
-                # Latent conflict: only the semantic reason exists
-                total = sum(g['demand'] for g in v['goals'])
-                print(f"      surface says:  demand {total:.2f} <= capacity {CAPACITY[r]:.2f} (no alarm)")
-                print(f"      semantic says: {explain_semantic(v['goals'])}")
-                print(f"      note: {LABEL_NOTES['FN']}")
+            # Ground truth (oracle) + both predictors, then the projection label.
+            print(f"  resource '{r}': oracle_conflict={v['truth']}  "
+                  f"surface={v['surface_label']}  projection={v['label']}  ({who})")
+            if v["truth"]:
+                # A real conflict exists: explain why (the oracle's reason).
+                print(f"      oracle says:   {explain_semantic(v['goals'])}")
+                if v["label"] == "TP":
+                    print(f"      projection:    detects it under '{visible}' "
+                          f"disclosure (TP).")
+                elif v["label"] == "FN":
+                    print(f"      projection:    MISSES it under '{visible}' "
+                          f"disclosure (FN) -- the relevant constraint is not "
+                          f"disclosed.")
+                if v["surface_label"] == "FN":
+                    print(f"      surface:       blind to it -- "
+                          f"{explain_resource(v['goals'], CAPACITY[r])} "
+                          f"is within capacity, so no alarm (FN).")
+            else:
+                # No real conflict: the interesting case is a surface false alarm.
+                if v["surface_label"] == "FP":
+                    print(f"      surface:       FALSE ALARM (FP) -- "
+                          f"{explain_resource(v['goals'], CAPACITY[r])}, but "
+                          f"requirements are jointly satisfiable.")
+                    print(f"      projection:    correctly abstains (TN).")
 
         yield env.timeout(1) # Wait 1 second.
         # Stop simulation when env.now > 6 (i.e., after processing t=6). The simulation runs at t=0,1,2,3,4,5,6.
@@ -524,82 +558,103 @@ def port(env, orgs, pool, visible="full"):
 
 def summary_table(orgs, pool):
     """
-    Compact recap of the three disclosure passes.
-    For each resource we show the confusion-cell label (TP / FP / FN / TN) under each of full / coarse / none.
-    Reading along a row shows how the label SHIFTS as disclosure decreases -- which is the privacy/coordination trade-off.
+    Compact recap scored against the FIXED oracle ground truth.
+    For each resource we show the SURFACE verdict (disclosure-independent)
+    and the PROJECTION verdict under each of full / coarse / none.
+    Reading the projection row shows how detection degrades as disclosure
+    decreases, while the oracle truth stays fixed.
 
     :param orgs: List of organization dictionaries (from organization_generator).
     :param pool: Global resource pool (list of resource names).
     """
-    print("\n--- summary: per-resource label across the three disclosure levels ---")
-    print("(rows = resources, columns = visible=full / coarse / none)\n")
+    print("\n--- summary: per-resource verdict vs the fixed oracle ground truth ---")
+    print("(surface = disclosure-independent; projection shown per level)\n")
 
     # Compute interactions in emergency mode (emergency=True)
     inter = all_interactions(live_orgs(orgs, emergency=True), pool)
 
-    # Collect the label per resource for each disclosure level.
-    labels = {}
+    # Collect surface label + projection label per disclosure level.
+    surface = {}
+    proj = {}
     for lv in ("full", "coarse", "none"):
         view = both_views(inter, CAPACITY, pool, visible=lv)
         for r, v in view.items():
-            labels.setdefault(r, {})[lv] = v["label"]
+            surface[r] = v["surface_label"]          # same at every level
+            proj.setdefault(r, {})[lv] = v["label"]
 
-    print(f"{'resource':10s} | {'full':>6s} | {'coarse':>6s} | {'none':>6s} | shift")
-    print(f"{'-'*10:10s}-+-{'-'*6:6s}-+-{'-'*6:6s}-+-{'-'*6:6s}-+------------------")
-    for r in sorted(labels):
-        row = labels[r]
+    print(f"{'resource':10s} | {'surface':>7s} | {'full':>6s} | {'coarse':>6s} | "
+          f"{'none':>6s} | projection shift")
+    print(f"{'-'*10:10s}-+-{'-'*7:7s}-+-{'-'*6:6s}-+-{'-'*6:6s}-+-{'-'*6:6s}"
+          f"-+------------------")
+    for r in sorted(proj):
+        row = proj[r]
         seq = f"{row['full']} -> {row['coarse']} -> {row['none']}"
-        print(f"{r:10s} | {row['full']:>6s} | {row['coarse']:>6s} | "
+        print(f"{r:10s} | {surface[r]:>7s} | {row['full']:>6s} | {row['coarse']:>6s} | "
               f"{row['none']:>6s} | {seq}")
 
     # --- read-out: dynamically derive a one-sentence diagnosis per resource ---
-    # The diagnosis depends only on the shape of the row (the three labels), so it stays correct if MENU is changed.
     print("\nRead-out:")
-    for r in sorted(labels):
-        row = labels[r]
+    for r in sorted(proj):
+        row = proj[r]
         full, coarse, none = row["full"], row["coarse"], row["none"]
-        diagnosis = diagnose_row(full, coarse, none)
-        print(f"  - '{r}': {full} -> {coarse} -> {none}.  {diagnosis}")
+        diagnosis = diagnose_row(full, coarse, none, surface[r])
+        print(f"  - '{r}': surface={surface[r]}, projection {full} -> {coarse} "
+              f"-> {none}.  {diagnosis}")
 
 
-def diagnose_row(full, coarse, none):
+def diagnose_row(full, coarse, none, surface=None):
     """
-    Return a plain-language interpretation of one row of the summary table.
-    The rule is mechanical: the row's `full` label is the ground truth (best case),
-    and the read-out describes how each subsequent level departs from it.
-    New cases fall through to a generic descriptor so the function never crashes if MENU is changed.
+    Return a plain-language interpretation of one resource's row.
+    All labels are scored against the FIXED oracle truth, so:
+      * a row that stays TP is a conflict detected at every disclosure level;
+      * a TP -> FN step is the dangerous regression (a real conflict the
+        federation stops seeing once disclosure is coarsened);
+      * a row that stays TN is genuinely conflict-free for the projection;
+      * the surface label, given separately, may differ (e.g. a surface FP
+        on a resource the projection correctly reports TN).
 
-    :param full: (no privacy, best‑case ground truth for the semantic detector)
-    :param coarse: (staleness hidden, other fields visible).
-    :param none: (all goals hidden from semantic detector).
+    :param full:   projection label under full disclosure (oracle truth).
+    :param coarse: projection label under coarse disclosure.
+    :param none:   projection label under none disclosure.
+    :param surface: surface predictor's label vs the oracle (optional).
     """
-    # If nothing ever changes, this resource is insensitive to disclosure.
+    parts = []
+
+    # The headline is the projection's behaviour against the fixed truth.
     if full == coarse == none:
         if full == "TP":
-            return ("A genuine conflict the federation recognises at every "
-                    "disclosure level (resilient detection).")
-        if full == "FP":
-            return ("A persistent surface false alarm at every level "
-                    "-- overload without a semantic violation.")
-        if full == "FN":
-            return ("A persistent latent conflict the surface never sees, "
-                    "regardless of disclosure -- relies on full SAT view.")
-        if full == "TN":
-            return "Quiet at every level -- no conflict detected."
-    # Otherwise describe the degradation step by step.
-    parts = []
-    if full == "TP" and none == "FP":
-        parts.append("genuine conflict at full/coarse; collapses to false alarm "
-                     "under none, because the semantic view loses every cue.")
-    if full == "FN" and coarse in ("TN", "FP"):
-        parts.append("the LATENT conflict at full is SILENTLY HIDDEN by coarse "
-                     "disclosure -- the federation now thinks 'all clear'.")
-    if full == "TN" and coarse != "TN":
-        parts.append("coarsening introduces a SPURIOUS semantic alarm -- a "
-                     "false positive from over-projection.")
-    if not parts:
-        # generic fallback for any shape we did not name explicitly
-        parts.append(f"label shifts {full} -> {coarse} -> {none}.")
+            parts.append("a genuine conflict the projection detects at every "
+                         "disclosure level (resilient detection).")
+        elif full == "FN":
+            parts.append("a real conflict the projection never sees at any "
+                         "level -- not even full disclosure exposes it.")
+        elif full == "TN":
+            parts.append("no semantic conflict; the projection correctly "
+                         "abstains at every level.")
+        elif full == "FP":
+            parts.append("the projection raises a conflict the oracle denies "
+                         "-- a spurious projection alarm.")
+    else:
+        if full == "TP" and coarse == "FN":
+            parts.append("the DANGEROUS regression: detected under full, but "
+                         "coarsening hides the constraint that creates the "
+                         "conflict, so the projection silently misses it (FN) "
+                         "while the violation persists.")
+        elif full == "TP" and none == "FN":
+            parts.append("detected under full/coarse, but lost under none "
+                         "(no fragment published, so the conflict becomes "
+                         "invisible).")
+        if not parts:
+            parts.append(f"projection shifts {full} -> {coarse} -> {none}.")
+
+    # Note any surface/projection disagreement (the spurious-conflict case).
+    if surface == "FP" and full == "TN":
+        parts.append("The surface raises a false alarm (FP) here that the "
+                     "projection correctly resolves to TN.")
+    if surface == "FN" and full == "TP":
+        parts.append("The surface misses this latent conflict (FN) that the "
+                     "projection catches under sufficient disclosure.")
+
     return "  ".join(parts)
 
 
