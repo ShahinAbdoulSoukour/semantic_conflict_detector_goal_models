@@ -8,3 +8,10 @@ Spaces.
 ```shell
 pip install -r requirements.txt
 ```
+
+## Running the experiments
+
+```shell
+python experiments_smart_port_scenario_1.py
+python experiments_smart_port_scenario_2.py
+```
