@@ -603,7 +603,7 @@ def exp_disclosure(seeds, levels=DISCLOSURE_LEVELS):
 
 def plot_scarcity_f1(summary, path):
     """
-    RQ1: F1 of each condition vs scarcity.
+    RQ2: F1 of each condition vs scarcity.
     """
     sc = [r["scarcity"] for r in summary]
     plt.figure(figsize=(6, 4))
@@ -613,14 +613,14 @@ def plot_scarcity_f1(summary, path):
     plt.xlabel("resource scarcity (demand / capacity)")
     plt.ylabel("F1")
     plt.ylim(-0.05, 1.05)
-    plt.title("RQ1: detection quality vs scarcity")
+    plt.title("RQ2: detection quality vs scarcity")
     plt.legend(); plt.grid(True, alpha=0.3); plt.tight_layout()
     plt.savefig(path); plt.close(); print("wrote", path)
 
 
 def plot_scarcity_tpr_fpr(summary, path):
     """
-    RQ1: TPR and FPR -- where surface-only really fails.
+    RQ2: TPR and FPR -- where surface-only really fails.
     """
     sc = [r["scarcity"] for r in summary]
     plt.figure(figsize=(6, 4))
@@ -631,14 +631,14 @@ def plot_scarcity_tpr_fpr(summary, path):
     plt.xlabel("resource scarcity (demand / capacity)")
     plt.ylabel("rate")
     plt.ylim(-0.05, 1.05)
-    plt.title("RQ1: recall (TPR) vs false-positive rate")
+    plt.title("RQ2: recall (TPR) vs false-positive rate")
     plt.legend(); plt.grid(True, alpha=0.3); plt.tight_layout()
     plt.savefig(path); plt.close(); print("wrote", path)
 
 
 def plot_scale(summary, path):
     """
-    RQ2: F1 vs number of organizations.
+    RQ3: F1 vs number of organizations.
     """
     ns = [r["n"] for r in summary]
     plt.figure(figsize=(6, 4))
@@ -647,7 +647,7 @@ def plot_scale(summary, path):
     plt.xlabel("number of organisations n")
     plt.ylabel("F1")
     plt.ylim(-0.05, 1.05)
-    plt.title("RQ2: scaling the federation")
+    plt.title("RQ3: scaling the federation")
     plt.legend(); plt.grid(True, alpha=0.3); plt.tight_layout()
     plt.savefig(path); plt.close(); print("wrote", path)
 
@@ -655,7 +655,7 @@ def plot_scale(summary, path):
 
 def plot_disclosure(summary, path):
     """
-    RQ3: privacy/coordination trade-off.
+    RQ4: privacy/coordination trade-off.
     """
     levels = [r["level"] for r in summary]
     x = range(len(levels))
@@ -666,14 +666,14 @@ def plot_disclosure(summary, path):
     plt.xticks(list(x), levels)
     plt.xlabel("disclosure level"); plt.ylabel("rate")
     plt.ylim(-0.05, 1.05)
-    plt.title("RQ3: privacy / coordination trade-off")
+    plt.title("RQ4: privacy / coordination trade-off")
     plt.legend(); plt.grid(True, alpha=0.3); plt.tight_layout()
     plt.savefig(path); plt.close(); print("wrote", path)
 
 
 def plot_disclosure_bars(summary, path):
     """
-    RQ3: privacy/coordination trade-off, as a grouped bar plot.
+    RQ4: privacy/coordination trade-off, as a grouped bar plot.
     For each disclosure level we show three bars: TPR, FPR, F1.
     """
     levels = [r["level"] for r in summary]
@@ -697,7 +697,7 @@ def plot_disclosure_bars(summary, path):
     plt.xlabel("disclosure level");
     plt.ylabel("rate")
     plt.ylim(0, 1.12)
-    plt.title("RQ3: privacy / coordination trade-off")
+    plt.title("RQ4: privacy / coordination trade-off")
     plt.legend(loc="upper left", framealpha=0.9)
     plt.grid(True, alpha=0.3, axis="y")
     plt.tight_layout()
@@ -834,7 +834,7 @@ def visibility_demo(orgs, resources, capacity=2.0, phase="emergency"):
 
     # GROUND TRUTH is the ORACLE (SAT on the FULL goals), which does NOT depend
     # on disclosure. We score TWO predictors against it:
-    #   surface    : demand > capacity (disclosure-independent),
+    #   surface : demand > capacity (disclosure-independent),
     #   projection : SAT on goals projected at each level (disclosure-dependent).
     surface = {}
     proj = {}
@@ -878,27 +878,27 @@ def diagnose_row(full, coarse, none, surface=None):
     none describe how detection degrades as disclosure drops, while the truth
     never changes; the surface label (optional) may differ.
 
-    :param full:   projection label under full disclosure.
+    :param full: projection label under full disclosure.
     :param coarse: projection label under coarse disclosure.
-    :param none:   projection label under none disclosure.
+    :param none: projection label under none disclosure.
     :param surface: surface predictor's label vs the oracle (optional).
     """
     parts = []
 
-    # Headline: the projection's behaviour against the fixed truth.
+    # Headline: the projection's behavior against the fixed truth.
     if full == coarse == none:
         if full == "TP":
             parts.append("a genuine conflict the projection detects at every "
                          "disclosure level (resilient detection).")
         elif full == "FN":
             parts.append("a real conflict the projection never sees at any "
-                         "level -- not even full disclosure exposes it.")
+                         "level --> not even full disclosure exposes it.")
         elif full == "TN":
             parts.append("no semantic conflict; the projection correctly "
                          "abstains at every level.")
         elif full == "FP":
             parts.append("the projection raises a conflict the oracle denies "
-                         "-- a spurious projection alarm.")
+                         "--> a spurious projection alarm.")
     else:
         if full == "TP" and coarse == "FN":
             parts.append("the DANGEROUS regression: detected under full, but "
@@ -937,7 +937,7 @@ if __name__ == "__main__":
     plot_scarcity_f1(s1, "plots/plot_rq2_f1.png")
     plot_scarcity_tpr_fpr(s1, "plots/plot_rq2_tpr_fpr.png")
     plot_scale(s2, "plots/plot_rq3_scale.png")
-    plot_disclosure_bars(s3, "plots/plot_rq4_disclosure.png")
+    plot_disclosure_bars(s3, "plots/plot_rq4_disclosure_bars.png")
 
     # ---- printable demos on one example federation ------------------
     print("\n=========================================================")
