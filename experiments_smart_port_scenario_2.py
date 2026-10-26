@@ -39,12 +39,34 @@ Printable end-to-end demo on one concrete federation:
 """
 
 import random
+import time
+import csv
+import os
 import simpy
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from z3 import Solver, Int, Real, sat
 
+
+
+# Timing instrumentation for the rebuttal evaluation
+# ---------------------------------------------------------------------------
+TIMING = {"z3_checks": [], "projection_calls": [], "oracle_calls": []}
+
+def reset_timing():
+    for key in TIMING:
+        TIMING[key].clear()
+
+def summarize_times(values):
+    if not values:
+        return {"count": 0, "mean_ms": 0.0, "median_ms": 0.0, "p95_ms": 0.0, "max_ms": 0.0}
+    values_ms = sorted(v * 1000.0 for v in values)
+    n = len(values_ms)
+    mean = sum(values_ms) / n
+    median = values_ms[n // 2] if n % 2 else (values_ms[n // 2 - 1] + values_ms[n // 2]) / 2.0
+    p95 = values_ms[min(n - 1, max(0, int(0.95 * n) - 1))]
+    return {"count": n, "mean_ms": mean, "median_ms": median, "p95_ms": p95, "max_ms": values_ms[-1]}
 
 
 # Shared physics
@@ -272,10 +294,13 @@ def _sat_conflict(goals_on_r):
         if g.get("max_staleness") is not None:
             s.add(staleness <= g["max_staleness"])
 
-    # Check satisfiability
+    # Check satisfiability and measure only the Z3 solver call.
     # If Z3 finds a model (sat), requirements are compatible --> no conflict --> return False.
     # If unsat (or unknown), a conflict exists --> return True.
-    return s.check() != sat
+    t0 = time.perf_counter()
+    result = s.check()
+    TIMING["z3_checks"].append(time.perf_counter() - t0)
+    return result != sat
 
 
 def detect_surface(goals_on_r, capacity):
@@ -301,12 +326,17 @@ def detect_projection(goals_on_r, level):
     :param goals_on_r: A list of goal dictionaries (all requiring the same resource).
     :param level: Privacy disclosure level: "full", "coarse", or "none" (passed to goal_projection)
     """
+    # Time the WHOLE detection call: projecting the goals is part of the work
+    # the middleware performs per resource, so it belongs inside the timer.
+    t0 = time.perf_counter()
     views = [goal_projection(g, level) for g in goals_on_r] # Project each goal
     views = [v for v in views if v is not None] # Remove hidden goals (goals that return None are excluded from the semantic analysis)
     # Run SAT conflict detection
     # True –-> the projected goals have a semantic conflict (unsatisfiable).
     # False –-> either no conflict, or insufficient information (less than 2 projected goals, or no goals left after projection).
-    return _sat_conflict(views)
+    result = _sat_conflict(views)
+    TIMING["projection_calls"].append(time.perf_counter() - t0)
+    return result
 
 
 def detect_oracle(goals_on_r):
@@ -316,7 +346,10 @@ def detect_oracle(goals_on_r):
 
     :param goals_on_r: A list of goal dictionaries (all requiring the same resource). Each goal may contain fields like exclusive, max_latency, max_staleness, degrades_freshness, etc.
     """
-    return _sat_conflict(goals_on_r)
+    t0 = time.perf_counter()
+    result = _sat_conflict(goals_on_r)
+    TIMING["oracle_calls"].append(time.perf_counter() - t0)
+    return result
 
 
 # --- Confusion-matrix label for a resource ---------------------------------
@@ -595,6 +628,101 @@ def exp_disclosure(seeds, levels=DISCLOSURE_LEVELS):
 
     # Return the summary list
     return summary
+
+
+# ==============================
+# Timing / overhead evaluation
+# ==============================
+
+def exp_timing(seeds, n_orgs_list, disclosure_levels=("full", "coarse", "none"),
+               goals_per_org=6, n_resources=6, overlap="Medium",
+               csv_path="results/scenario2_timing.csv"):
+    """
+    Measure Z3, projection, and oracle execution latency.
+    """
+    print("\n=== Timing / SMT overhead evaluation ===")
+    os.makedirs(os.path.dirname(csv_path) or ".", exist_ok=True)
+    rows = []
+    for n_orgs in n_orgs_list:
+        for level in disclosure_levels:
+            # Warm up Z3/Python once; do not include one-time initialization.
+            warm_orgs, warm_resources = organization_generator(n_orgs, goals_per_org, n_resources, overlap, 0)
+            warm_goals = active_goals(warm_orgs, "normal")
+            for r in warm_resources:
+                gs = [g for g in warm_goals if g["resource"] == r]
+                if len(gs) >= 2:
+                    detect_projection(gs, level)
+                    detect_oracle(gs)
+            reset_timing()
+            for seed in seeds:
+                orgs, resources = organization_generator(n_orgs, goals_per_org, n_resources, overlap, seed)
+                goals = active_goals(orgs, "normal")
+                groups = by_resource(goals, resources)
+                for r in resources:
+                    gs = groups[r]
+                    if len(gs) >= 2:
+                        detect_projection(gs, level)
+                        detect_oracle(gs)
+            z = summarize_times(TIMING["z3_checks"])
+            p = summarize_times(TIMING["projection_calls"])
+            o = summarize_times(TIMING["oracle_calls"])
+            row = {
+                "n_orgs": n_orgs, "disclosure": level,
+                "z3_count": z["count"], "z3_mean_ms": z["mean_ms"],
+                "z3_median_ms": z["median_ms"], "z3_p95_ms": z["p95_ms"], "z3_max_ms": z["max_ms"],
+                "projection_count": p["count"], "projection_mean_ms": p["mean_ms"],
+                "projection_median_ms": p["median_ms"], "projection_p95_ms": p["p95_ms"], "projection_max_ms": p["max_ms"],
+                "oracle_count": o["count"], "oracle_mean_ms": o["mean_ms"],
+                "oracle_median_ms": o["median_ms"], "oracle_p95_ms": o["p95_ms"], "oracle_max_ms": o["max_ms"],
+            }
+            rows.append(row)
+            print(f"n={n_orgs:2d} disclosure={level:6s} | Z3 median={z['median_ms']:.4f} ms p95={z['p95_ms']:.4f} ms max={z['max_ms']:.4f} ms | projection median={p['median_ms']:.4f} ms p95={p['p95_ms']:.4f} ms | oracle median={o['median_ms']:.4f} ms p95={o['p95_ms']:.4f} ms")
+    with open(csv_path, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=rows[0].keys())
+        writer.writeheader(); writer.writerows(rows)
+    print("wrote", csv_path)
+    return rows
+
+
+def exp_false_negative_analysis(seeds, levels=DISCLOSURE_LEVELS, csv_path="results/scenario2_false_negatives.csv"):
+    """
+    Explicitly report TP/FP/FN/TN and FN rate for each disclosure level.
+    """
+    print("\n=== False-negative analysis ===")
+    os.makedirs(os.path.dirname(csv_path) or ".", exist_ok=True)
+    rows = []
+    for level in levels:
+        tp = fp = fn = tn = 0
+        examples = []
+        for seed in seeds:
+            orgs, resources = organization_generator(4, 6, 6, "Medium", seed)
+            goals = active_goals(orgs, "normal")
+            for r, gs in by_resource(goals, resources).items():
+                # Only interaction points count: a resource used by fewer than
+                # two goals cannot host a cross-organizational conflict, and
+                # counting it as a TN inflates the negative class. This mirrors
+                # the filter applied in score_snapshot and visibility_demo.
+                if len(gs) < 2:
+                    continue
+                truth = detect_oracle(gs)
+                pred = detect_projection(gs, level)
+                if pred and truth: tp += 1
+                elif pred and not truth: fp += 1
+                elif not pred and truth:
+                    fn += 1
+                    if len(examples) < 5:
+                        examples.append((seed, r, len(gs), explain(gs)))
+                else: tn += 1
+        fn_rate = fn / (fn + tp) if (fn + tp) else 0.0
+        rows.append({"level": level, "tp": tp, "fp": fp, "fn": fn, "tn": tn, "fn_rate": fn_rate})
+        print(f"disclosure={level:6s} TP={tp:5d} FP={fp:5d} FN={fn:5d} TN={tn:5d} | FN rate={fn_rate:.4f}")
+        for seed, r, ng, reason in examples:
+            print(f"  FN example seed={seed} resource={r} goals={ng}: {reason}")
+    with open(csv_path, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=rows[0].keys())
+        writer.writeheader(); writer.writerows(rows)
+    print("wrote", csv_path)
+    return rows
 
 
 # =====================
@@ -934,10 +1062,10 @@ if __name__ == "__main__":
     # RQ3: privacy / coordination trade-off across the disclosure ladder
     s3 = exp_disclosure(seeds_main)
 
-    plot_scarcity_f1(s1, "plots/plot_rq2_f1.png")
-    plot_scarcity_tpr_fpr(s1, "plots/plot_rq2_tpr_fpr.png")
-    plot_scale(s2, "plots/plot_rq3_scale.png")
-    plot_disclosure_bars(s3, "plots/plot_rq4_disclosure_bars.png")
+    plot_scarcity_f1(s1, "plots_2/plot_rq2_f1.png")
+    plot_scarcity_tpr_fpr(s1, "plots_2/plot_rq2_tpr_fpr.png")
+    plot_scale(s2, "plots_2/plot_rq3_scale.png")
+    plot_disclosure_bars(s3, "plots_2/plot_rq4_disclosure_bars.png")
 
     # ---- printable demos on one example federation ------------------
     print("\n=========================================================")
@@ -952,3 +1080,15 @@ if __name__ == "__main__":
     print(" Visibility demo: per-resource label across disclosure levels")
     print("=============================================================")
     visibility_demo(orgs, resources, capacity=2.0, phase="emergency")
+
+    # ---- additional measurements ---------------------
+    exp_timing(
+        seeds=range(40),
+        n_orgs_list=[3, 6, 10, 15, 20],
+        disclosure_levels=("full", "coarse", "none"),
+        csv_path="results/scenario2_timing.csv",
+    )
+    exp_false_negative_analysis(
+        range(40),
+        csv_path="results/scenario2_false_negatives.csv",
+    )
