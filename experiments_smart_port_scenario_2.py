@@ -28,9 +28,11 @@ Each goal has a phase. Emergency-only goals are inactive during normal phase and
 
 Research questions answered
 ---------------------------
-RQ1: Detection quality across conditions (scarcity sweep) --> plot_rq1_*
-RQ2: Robustness as the federation scales (n_orgs sweep) --> plot_rq2_*
-RQ3: Privacy / coordination trade-off (disclosure ladder) --> plot_rq3_*
+RQ2: Detection quality across conditions (scarcity sweep) --> plot_rq2_*
+RQ3: Robustness as the federation scales (n_orgs sweep) --> plot_rq3_*
+        exp_timing --> results/scenario2_timing.csv
+RQ4: Privacy / coordination trade-off (disclosure ladder) --> plot_rq4_*
+        exp_false_negative_analysis --> results/scenario2_false_negatives.csv
 
 Printable end-to-end demo on one concrete federation:
 - simulation_demo: SimPy trace, per-tick per-resource confusion-cell labels
