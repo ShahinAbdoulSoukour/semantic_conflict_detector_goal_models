@@ -508,12 +508,12 @@ def aggregate(rows_per_cond):
 def exp_scarcity_sweep(seeds, scarcities):
     """
     The function runs an experiment to evaluate how resource scarcity affects the performance of two conflict detectors (surface and projection) compared to an oracle.
-    It corresponds to research questions RQ1 and RQ2 (scarcity axis).
+    It corresponds to research question RQ2 (detection quality vs scarcity).
 
     :param seeds: A list of integer random seeds for reproducibility.
     :param scarcities: A list of scarcity factors (floats). For each scarcity sc, the resource capacity is set to 2.0 / sc (higher scarcity --> lower capacity).
     """
-    print("\n=== RQ1: scarcity sweep ===")
+    print("\n=== RQ2: scarcity sweep ===")
 
     # Initialize results storage.
     results = {sc: {"surface": [], "projection": [], "oracle": []} for sc in scarcities}
@@ -557,12 +557,13 @@ def exp_scale_sweep(seeds, n_orgs_list):
     """
     The function runs an experiment to evaluate how the federation size (number of organizations)
     affects conflict detection performance for the surface and projection detectors.
-    This addresses RQ2 (scale sweep).
+    This addresses RQ3 (federation size); the execution-cost half of RQ3
+    is measured by exp_timing.
 
     :param seeds: A list of integer random seeds (for reproducibility).
     :param n_orgs_list: A list of federation sizes (number of organizations) to test.
     """
-    print("\n=== RQ2: scale sweep ===")
+    print("\n=== RQ3: scale sweep ===")
     # Results maps each organization count n to lists for "surface" and "projection",
     # which will hold confusion‑matrix dictionaries across seeds.
     results = {n: {"surface": [], "projection": []} for n in n_orgs_list}
@@ -600,12 +601,12 @@ def exp_disclosure(seeds, levels=DISCLOSURE_LEVELS):
     """
     The function runs an experiment to evaluate the privacy/coordination trade‑off across different
     disclosure levels ("full", "coarse", "none").
-    This corresponds to RQ3.
+    This corresponds to RQ4.
 
     :param seeds: A list of integer random seeds (for reproducibility).
     :param levels: A list of disclosure level strings (default DISCLOSURE_LEVELS, presumably ["full", "coarse", "none"]).
     """
-    print("\n=== RQ3: disclosure level sweep ===")
+    print("\n=== RQ4: disclosure level sweep ===")
     results = {lv: [] for lv in levels}
 
     # Loop over random seeds.
@@ -640,9 +641,10 @@ def exp_timing(seeds, n_orgs_list, disclosure_levels=("full", "coarse", "none"),
                goals_per_org=6, n_resources=6, overlap="Medium",
                csv_path="results/scenario2_timing.csv"):
     """
-    Measure Z3, projection, and oracle execution latency.
+    RQ3 (execution cost): measure Z3, projection, and oracle latency.
+    The three timers are nested; see the module docstring before summing them.
     """
-    print("\n=== Timing / SMT overhead evaluation ===")
+    print("\n=== RQ3: timing / SMT overhead evaluation ===")
     os.makedirs(os.path.dirname(csv_path) or ".", exist_ok=True)
     rows = []
     for n_orgs in n_orgs_list:
@@ -688,9 +690,10 @@ def exp_timing(seeds, n_orgs_list, disclosure_levels=("full", "coarse", "none"),
 
 def exp_false_negative_analysis(seeds, levels=DISCLOSURE_LEVELS, csv_path="results/scenario2_false_negatives.csv"):
     """
-    Explicitly report TP/FP/FN/TN and FN rate for each disclosure level.
+    RQ4: report TP/FP/FN/TN and the FN rate per disclosure level, with
+    examples naming the witnessing constraint.
     """
-    print("\n=== False-negative analysis ===")
+    print("\n=== RQ4: false-negative analysis ===")
     os.makedirs(os.path.dirname(csv_path) or ".", exist_ok=True)
     rows = []
     for level in levels:
@@ -745,6 +748,7 @@ def plot_scarcity_f1(summary, path):
     plt.ylim(-0.05, 1.05)
     plt.title("RQ2: detection quality vs scarcity")
     plt.legend(); plt.grid(True, alpha=0.3); plt.tight_layout()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     plt.savefig(path); plt.close(); print("wrote", path)
 
 
@@ -763,6 +767,7 @@ def plot_scarcity_tpr_fpr(summary, path):
     plt.ylim(-0.05, 1.05)
     plt.title("RQ2: recall (TPR) vs false-positive rate")
     plt.legend(); plt.grid(True, alpha=0.3); plt.tight_layout()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     plt.savefig(path); plt.close(); print("wrote", path)
 
 
@@ -779,6 +784,7 @@ def plot_scale(summary, path):
     plt.ylim(-0.05, 1.05)
     plt.title("RQ3: scaling the federation")
     plt.legend(); plt.grid(True, alpha=0.3); plt.tight_layout()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     plt.savefig(path); plt.close(); print("wrote", path)
 
 
@@ -798,6 +804,7 @@ def plot_disclosure(summary, path):
     plt.ylim(-0.05, 1.05)
     plt.title("RQ4: privacy / coordination trade-off")
     plt.legend(); plt.grid(True, alpha=0.3); plt.tight_layout()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     plt.savefig(path); plt.close(); print("wrote", path)
 
 
@@ -831,6 +838,7 @@ def plot_disclosure_bars(summary, path):
     plt.legend(loc="upper left", framealpha=0.9)
     plt.grid(True, alpha=0.3, axis="y")
     plt.tight_layout()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     plt.savefig(path);
     plt.close();
     print("wrote", path)
@@ -1056,18 +1064,18 @@ def diagnose_row(full, coarse, none, surface=None):
 if __name__ == "__main__":
     seeds_main = range(40)
 
-    # ----> The three research questions
-    # RQ1: detection quality across conditions, vs scarcity
+    # ----> RQ2-RQ4 (RQ1 is scenario_1's smart-port walk-through)
+    # RQ2: detection quality across conditions, vs scarcity
     s1 = exp_scarcity_sweep(seeds_main, [0.3, 0.6, 0.9, 1.2, 1.5])
-    # RQ2: robustness as the federation scales
+    # RQ3: robustness as the federation scales
     s2 = exp_scale_sweep(seeds_main, [3, 6, 10, 15, 20])
-    # RQ3: privacy / coordination trade-off across the disclosure ladder
+    # RQ4: privacy / coordination trade-off across the disclosure ladder
     s3 = exp_disclosure(seeds_main)
 
-    plot_scarcity_f1(s1, "plots_2/plot_rq2_f1.png")
-    plot_scarcity_tpr_fpr(s1, "plots_2/plot_rq2_tpr_fpr.png")
-    plot_scale(s2, "plots_2/plot_rq3_scale.png")
-    plot_disclosure_bars(s3, "plots_2/plot_rq4_disclosure_bars.png")
+    plot_scarcity_f1(s1, "plots/plot_rq2_f1.png")
+    plot_scarcity_tpr_fpr(s1, "plots/plot_rq2_tpr_fpr.png")
+    plot_scale(s2, "plots/plot_rq3_scale.png")
+    plot_disclosure_bars(s3, "plots/plot_rq4_disclosure_bars.png")
 
     # ---- printable demos on one example federation ------------------
     print("\n=========================================================")
